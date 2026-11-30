@@ -15,3 +15,64 @@ pip install six
 
 kaggle datasets download -d elemento/nyc-yellow-taxi-trip-data --unzip
 deactivate
+
+
+-----
+
+Project "Prime time travellers"
+
+technologies:
+docker
+Spark structured streaming
+gcp - bigQuery
+terraform
+
+- use the chicago taxi trips kaggle dataset (apparently you can download them)
+- write a script to replay those events, to simulate streaming
+- have a local spark, use structured streaming
+- write the results to big query
+- use teraform to manage the gcp resources
+
+story:
+Doctor Who asked for our help to track a strange tourist alien species, that likes to travel by taxi for a prime number of miles/km (whatever the dataset uses), and there would only be one passenger in the car. The Doctor wants to know the most common time of day (morning, lunch, afternoon, evening, night) when this happens.
+
+! spark micro-batch execution is retryable => bigquery writes must tolerate retries
+
+- spark in a docker container (apache/spark, with local spark-submit, again)
+A fault-injection demo: kill the job mid-batch, restart it, and show zero duplicates and correct counts. That is the screenshot and README section that gets noticed.
+
+Terraform: dataset, tables, service account with least privilege, GCS temp bucket
+
+-----
+
+use an litlle sqlite db to hold the names of files that have been processed
+before processing a new batch, check the little table and exclude records from those files
+
+record the files in the sqlite ledger + the new numbers & batch ID --> two tables
+
+overwrite big query data with stuff from the ledger
+ 
+
+processed_files
+bucket_counts
+
+why file ledger?
+serves as source of truth
+if something happens between the ledge commit and the big query commit, the big query data is stale, but gets refreshed on the next batch, because the batches are processed using the ledger as source of truth
+protects against checkpoint wipe
+
+-----
+setup:
+
+docker compose run --rm init-metadata
+
+
+
+see it run:
+docker compose run --rm spark-job
+
+-----
+useful cmds
+
+copy the metadata ledger locally:
+docker run --rm -v prime-time-travelers_ptt_metadata:/data:ro -v .:/out alpine cp /data/sqlite.db /out/sqlite.db

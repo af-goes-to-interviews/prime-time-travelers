@@ -1,0 +1,48 @@
+name: prime-time-travelers
+services:
+  spark-job:
+    image: apache/spark:4.1.4
+    profiles: ["dev"]
+    volumes: 
+      - ./pipeline/target/scala-3.3.8/prime-time-travelers.jar:/opt/app/job.jar:ro 
+      - ./data:/opt/app/input 
+      - ./pipeline/src/main/resources/log4j2.properties:/opt/app/log4j2.properties:ro
+      - ptt_metadata:/opt/app/data
+    mem_limit: 3g 
+    entrypoint:  
+      - /opt/spark/bin/spark-submit
+      - --master 
+      - local[*]
+      - --driver-memory 
+      - 2g 
+      - --driver-java-options
+      - "-Dlog4j.configurationFile=file:/opt/app/log4j2.properties"
+      - --class 
+      - dev.ptt.pipeline.PrimeTimeTravelers
+      - /opt/app/job.jar
+    command: []
+  spark-shell:
+    image: apache/spark:4.1.4
+    profiles: ["dev"]
+    mem_limit: 3g
+    stdin_open: true
+    tty: true
+    # env_file: .env
+    environment:
+      HOME: /tmp
+      JAVA_TOOL_OPTIONS: -Duser.home=/tmp
+    entrypoint:
+      - /opt/spark/bin/spark-shell
+    command:
+      - --master
+      - local[*]
+      - --driver-memory
+      - 2g
+  init-metadata:
+    image: alpine:latest
+    user: root
+    volumes:
+      - ptt_metadata:/data
+    command: chown -R 185:185 /data
+volumes:
+  ptt_metadata:
