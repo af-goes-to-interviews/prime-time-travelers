@@ -6,6 +6,7 @@ import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.api.java.UDF1
 import org.apache.spark.sql.functions.*
+import org.apache.spark.sql.streaming.StreamingQuery
 import org.apache.spark.sql.types.*
 
 import scala.util.Using
@@ -38,24 +39,33 @@ object PrimeTimeTravelers extends LazyLogging:
 
   private val DataDirectory = "/opt/app/input"
   private val MetadataDbPath = "/opt/app/data/sqlite.db"
+  private val CheckpointsDirectory = "/opt/app/checkpoints"
 
   def main(args: Array[String]): Unit =
     Using.resource(MetadataLedger(MetadataDbPath)): db =>
       Using.resource(SparkSession.builder().appName("prime-time-travelers").getOrCreate()): spark =>
-        val df = spark.readStream
-          .format("csv")
-          .option("latestFirst", "true")
-          .option("header", "true")
-          .schema(schema)
-          .load(DataDirectory)
-          .withColumn("filename", input_file_name())
-
-        val query = df.writeStream
-          .foreachBatch: (batchDf: DataFrame, batchId: Long) =>
-            processBatch(batchDf, batchId, db)
-          .start()
-
+        val query = startStream(spark, DataDirectory, CheckpointsDirectory, db)
         query.awaitTermination()
+
+  private[pipeline] def startStream(
+      spark: SparkSession,
+      inputDir: String,
+      checkpointsDir: String,
+      db: MetadataLedger,
+  ): StreamingQuery =
+    val df = spark.readStream
+      .format("csv")
+      .option("latestFirst", "true")
+      .option("header", "true")
+      .schema(schema)
+      .load(inputDir)
+      .withColumn("filename", input_file_name())
+
+    df.writeStream
+      .foreachBatch: (batchDf: DataFrame, batchId: Long) =>
+        processBatch(batchDf, batchId, db)
+      .option("checkpointLocation", checkpointsDir)
+      .start()
 
   private[pipeline] def processBatch(batchDf: DataFrame, batchId: Long, db: MetadataLedger): Unit =
     logger.info(s"Processing batch #$batchId")
@@ -89,7 +99,7 @@ object PrimeTimeTravelers extends LazyLogging:
   private[pipeline] def transform(batchDf: DataFrame): DataFrame =
     batchDf
       .filter(col("passenger_count") === 1)
-      .withColumn("has_prime_miles", x(col("trip_distance")))
+      .withColumn("has_prime_miles", isPrimeDistanceUdf(col("trip_distance")))
       .filter(col("has_prime_miles"))
       .withColumn("hour", hour(col("tpep_pickup_datetime")))
       .withColumn(
@@ -104,5 +114,6 @@ object PrimeTimeTravelers extends LazyLogging:
       .groupBy("label")
       .agg(count("*").as("count"))
 
-  private val y: UDF1[Double, Boolean] = (miles: Double) => BigInt(miles.toString.replace(".", "")).isProbablePrime(100)
-  private val x = udf(y, BooleanType)
+  private val fIsPrimeDistanceUdf: UDF1[Double, Boolean] = (miles: Double) =>
+    BigInt(miles.toString.replace(".", "")).isProbablePrime(100)
+  private val isPrimeDistanceUdf = udf(fIsPrimeDistanceUdf, BooleanType)

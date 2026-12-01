@@ -2,6 +2,8 @@ package dev.ptt.pipeline.ledger
 
 import munit.FunSuite
 
+import java.nio.file.{Files, Path}
+
 class MetadataLedgerTestsSuite extends FunSuite:
 
   test("conclude"):
@@ -11,3 +13,5 @@ class MetadataLedgerTestsSuite extends FunSuite:
 
     assertEquals(db.listAll(), Seq("potato"))
     assertEquals(db.currentBuckets(), Map("abc" -> 1L, "def" -> 2L, "ghi" -> 3L))
+
+    Files.deleteIfExists(Path.of("/tmp/metadata_ledger_tests"))

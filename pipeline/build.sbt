@@ -15,6 +15,8 @@ lazy val root = (project in file("."))
       case other => (assembly / assemblyMergeStrategy).value(other)
     },
 
+    Test / parallelExecution := false,
+
     libraryDependencies ++= Seq(
       "com.typesafe.scala-logging" %% "scala-logging" % "3.9.6",
       "org.xerial" % "sqlite-jdbc" % "3.54.1.0",

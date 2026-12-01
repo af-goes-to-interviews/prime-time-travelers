@@ -1,13 +1,16 @@
 name: prime-time-travelers
 services:
   spark-job:
-    image: apache/spark:4.1.4
-    profiles: ["dev"]
+    image: apache/spark:4.1.4 
+    depends_on:
+      init:
+        condition: service_completed_successfully
     volumes: 
-      - ./pipeline/target/scala-3.3.8/prime-time-travelers.jar:/opt/app/job.jar:ro 
-      - ./data:/opt/app/input 
       - ./pipeline/src/main/resources/log4j2.properties:/opt/app/log4j2.properties:ro
-      - ptt_metadata:/opt/app/data
+      - ./pipeline/target/scala-3.3.8/prime-time-travelers.jar:/opt/app/job.jar:ro 
+      - ./data:/opt/app/input       
+      - metadata_ledger:/opt/app/data
+      - checkpoints:/opt/app/checkpoints
     mem_limit: 3g 
     entrypoint:  
       - /opt/spark/bin/spark-submit
@@ -26,8 +29,7 @@ services:
     profiles: ["dev"]
     mem_limit: 3g
     stdin_open: true
-    tty: true
-    # env_file: .env
+    tty: true 
     environment:
       HOME: /tmp
       JAVA_TOOL_OPTIONS: -Duser.home=/tmp
@@ -38,11 +40,14 @@ services:
       - local[*]
       - --driver-memory
       - 2g
-  init-metadata:
+  init:
     image: alpine:latest
     user: root
+    restart: no
     volumes:
-      - ptt_metadata:/data
-    command: chown -R 185:185 /data
+      - metadata_ledger:/data
+      - checkpoints:/checkpoints
+    command: ["chown", "-R", "185:185", "/data", "/checkpoints"]
 volumes:
-  ptt_metadata:
+  metadata_ledger:
+  checkpoints:

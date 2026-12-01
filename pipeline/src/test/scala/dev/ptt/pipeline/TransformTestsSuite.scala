@@ -12,7 +12,7 @@ class TransformTestsSuite extends FunSuite:
   private val spark = SparkSession
     .builder()
     .master("local[2]")
-    .appName("tester")
+    .appName("tester-transform")
     .config("spark.ui.enabled", "false")
     .config("spark.sql.shuffle.partitions", "2")
     .getOrCreate()

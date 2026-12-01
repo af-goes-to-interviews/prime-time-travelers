@@ -1,21 +1,17 @@
 package dev.ptt.pipeline
 
-import dev.ptt.pipeline.ledger.MetadataLedger
+import dev.ptt.pipeline.kit.Utils.withLedger
 import munit.FunSuite
-import org.apache.spark.sql.DataFrame
-import org.apache.spark.sql.Row
-import org.apache.spark.sql.SparkSession
+import org.apache.spark.sql.{ DataFrame, Row, SparkSession }
 import org.apache.spark.sql.types.*
 
-import java.nio.file.Files
 import java.sql.Timestamp
-import scala.util.Using
 
 class ProcessBatchTestsSuite extends FunSuite:
   private val spark = SparkSession
     .builder()
     .master("local[2]")
-    .appName("tester")
+    .appName("tester-processBatch")
     .config("spark.ui.enabled", "false")
     .config("spark.sql.shuffle.partitions", "2")
     .getOrCreate()
@@ -166,16 +162,7 @@ class ProcessBatchTestsSuite extends FunSuite:
       assertEquals(processedFiles2.toSet, Set("file1"))
       assertEquals(buckets2, Map("LUNCH" -> 2L))
 
-  private def withLedger(testBlock: MetadataLedger => Unit): Unit =
-    val dir = Files.createTempDirectory("ptt-tests")
-    val dbPath = dir.resolve("metadata.db")
-
-    try
-      Using.resource(MetadataLedger(dbPath.toString)): db =>
-        testBlock
-    finally
-      Files.deleteIfExists(dbPath)
-      Files.deleteIfExists(dir)
-
   private def toDf(rows: Seq[Row]): DataFrame =
     spark.createDataFrame(spark.sparkContext.parallelize(rows), tinySchema)
+
+  override def afterAll(): Unit = spark.stop()
