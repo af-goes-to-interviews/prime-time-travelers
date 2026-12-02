@@ -49,3 +49,8 @@ build/
 .bsp/
 
 data/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json

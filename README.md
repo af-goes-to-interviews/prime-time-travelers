@@ -66,6 +66,14 @@ setup:
 
 docker compose run --rm init-metadata
 
+to install:
+terraform
+google-cloud-cli
+
+create local credentials: gcloud auth application-default login
+set project: gcloud config set project prime-time-travelers
+
+export TF_VAR_project_id="prime-time-travelers"
 
 
 see it run:
@@ -76,3 +84,8 @@ useful cmds
 
 copy the metadata ledger locally:
 docker run --rm -v prime-time-travelers_ptt_metadata:/data:ro -v .:/out alpine cp /data/sqlite.db /out/sqlite.db
+
+
+terraform validate
+terraform plan
+terraform state list
