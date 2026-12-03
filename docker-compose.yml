@@ -8,9 +8,16 @@ services:
     volumes: 
       - ./pipeline/src/main/resources/log4j2.properties:/opt/app/log4j2.properties:ro
       - ./pipeline/target/scala-3.3.8/prime-time-travelers.jar:/opt/app/job.jar:ro 
+      - ${HOME}/.config/ptt/spark-writer-adc.json:/opt/spark/conf/spark-writer-adc.json:ro
+      - ./infrastructure/docker/lib/spark-4.1-bigquery-0.46.2.jar:/opt/app/lib/spark-4.1-bigquery-0.46.2.jar:ro
       - ./data:/opt/app/input       
       - metadata_ledger:/opt/app/data
       - checkpoints:/opt/app/checkpoints
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /opt/spark/conf/spark-writer-adc.json
+      # PTT_FAIL_PUBLISH: false
+    group_add:
+      - "${HOST_GID}"
     mem_limit: 3g 
     entrypoint:  
       - /opt/spark/bin/spark-submit
@@ -19,7 +26,9 @@ services:
       - --driver-memory 
       - 2g 
       - --driver-java-options
-      - "-Dlog4j.configurationFile=file:/opt/app/log4j2.properties"
+      - "-Dlog4j.configurationFile=file:/opt/app/log4j2.properties"    
+      - --jars
+      - /opt/app/lib/spark-4.1-bigquery-0.46.2.jar  
       - --class 
       - dev.ptt.pipeline.PrimeTimeTravelers
       - /opt/app/job.jar

@@ -2,7 +2,8 @@ package dev.ptt.pipeline.kit
 
 import dev.ptt.pipeline.ledger.MetadataLedger
 
-import java.nio.file.{ Files, Path }
+import java.nio.file.Files
+import java.nio.file.Path
 import scala.util.Using
 
 object Utils:

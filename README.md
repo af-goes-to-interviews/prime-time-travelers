@@ -75,7 +75,14 @@ set project: gcloud config set project prime-time-travelers
 
 export TF_VAR_project_id="prime-time-travelers"
 
+./spark-creds.sh
 
+chmod 640 "$HOME/.config/ptt/spark-writer-adc.json"
+
+echo "HOST_GID=$(id -g)" >> .env
+
+
+---
 see it run:
 docker compose run --rm spark-job
 
@@ -83,9 +90,14 @@ docker compose run --rm spark-job
 useful cmds
 
 copy the metadata ledger locally:
-docker run --rm -v prime-time-travelers_ptt_metadata:/data:ro -v .:/out alpine cp /data/sqlite.db /out/sqlite.db
+docker run --rm \
+  -v prime-time-travelers_metadata_ledger:/data:ro \
+  -v "$(pwd)":/out \
+  alpine cp /data/sqlite.db /out/sqlite.db
 
 
 terraform validate
 terraform plan
 terraform state list
+
+check billing is enabled: gcloud billing projects describe prime-time-travelers

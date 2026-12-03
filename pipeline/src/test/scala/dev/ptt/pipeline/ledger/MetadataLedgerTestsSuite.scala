@@ -2,7 +2,8 @@ package dev.ptt.pipeline.ledger
 
 import munit.FunSuite
 
-import java.nio.file.{Files, Path}
+import java.nio.file.Files
+import java.nio.file.Path
 
 class MetadataLedgerTestsSuite extends FunSuite:
 

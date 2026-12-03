@@ -1,13 +1,17 @@
 package dev.ptt.pipeline
 
+import dev.ptt.pipeline.PrimeTimeTravelers.BatchResult
+import dev.ptt.pipeline.domain.Label.defaultCountMap
 import dev.ptt.pipeline.kit.Utils.withLedger
 import munit.FunSuite
-import org.apache.spark.sql.{ DataFrame, Row, SparkSession }
+import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.Row
+import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.types.*
 
 import java.sql.Timestamp
 
-class ProcessBatchTestsSuite extends FunSuite:
+class ProcessTestsSuite extends FunSuite:
   private val spark = SparkSession
     .builder()
     .master("local[2]")
@@ -33,13 +37,8 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1"))
-      assertEquals(buckets, Map("LUNCH" -> 1L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set("file1"), defaultCountMap.updated("LUNCH", 1L))
 
   test("file already processed -> ledger not updated"):
     withLedger: db =>
@@ -51,13 +50,8 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1"))
-      assertEquals(buckets, Map("LUNCH" -> 1L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set.empty[String], defaultCountMap.updated("LUNCH", 1L))
 
   test("ledger not empty + new file -> ledger updated"):
     withLedger: db =>
@@ -69,13 +63,8 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1", "file2"))
-      assertEquals(buckets, Map("LUNCH" -> 2L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set("file2"), defaultCountMap.updated("LUNCH", 2L))
 
   test("ledger not empty + mix of valid and invalid records -> ledger updated"):
     withLedger: db =>
@@ -91,17 +80,12 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1", "file2", "file3", "file4"))
-      assertEquals(buckets, Map("LUNCH" -> 4L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set("file2", "file3", "file4"), defaultCountMap.updated("LUNCH", 4L))
 
   test("ledger not empty + invalid records -> buckets not updated, but file registered"):
     withLedger: db =>
-      db.conclude(0, Seq("file1"), Map("LUNCH" -> 1L))
+      db.conclude(0, Seq("file1"), Map("LUNCH" -> 2L))
 
       val inputDf = toDf(
         Seq(
@@ -110,13 +94,8 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1", "file3", "file4"))
-      assertEquals(buckets, Map("LUNCH" -> 1L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set("file3", "file4"), defaultCountMap.updated("LUNCH", 2L))
 
   test("ledger not empty + new batch with old and new files -> only new files contribute"):
     withLedger: db =>
@@ -129,13 +108,8 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
-
-      assertEquals(processedFiles.toSet, Set("file1", "file4"))
-      assertEquals(buckets, Map("LUNCH" -> 2L))
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult, Set("file4"), defaultCountMap.updated("LUNCH", 2L))
 
   test("process a file + reprocess it -> no updates"):
     withLedger: db =>
@@ -146,23 +120,23 @@ class ProcessBatchTestsSuite extends FunSuite:
         ),
       )
 
-      PrimeTimeTravelers.processBatch(inputDf, 0, db)
+      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 0, db)
+      assertBatchResult(batchResult, Set("file1"), defaultCountMap.updated("LUNCH", 2L))
 
-      val processedFiles = db.listAll()
-      val buckets = db.currentBuckets()
+      db.conclude(batchResult.batchId, batchResult.processedFiles, batchResult.buckets)
 
-      assertEquals(processedFiles.toSet, Set("file1"))
-      assertEquals(buckets, Map("LUNCH" -> 2L))
-
-      PrimeTimeTravelers.processBatch(inputDf, 1, db)
-
-      val processedFiles2 = db.listAll()
-      val buckets2 = db.currentBuckets()
-
-      assertEquals(processedFiles2.toSet, Set("file1"))
-      assertEquals(buckets2, Map("LUNCH" -> 2L))
+      val (_, batchResult2) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      assertBatchResult(batchResult2, Set.empty[String], defaultCountMap.updated("LUNCH", 2L))
 
   private def toDf(rows: Seq[Row]): DataFrame =
     spark.createDataFrame(spark.sparkContext.parallelize(rows), tinySchema)
 
   override def afterAll(): Unit = spark.stop()
+
+  private def assertBatchResult(
+      batchResult: BatchResult,
+      expectedFiles: Set[String],
+      expectedBuckets: Map[String, Long],
+  ): Unit =
+    assertEquals(batchResult.processedFiles.toSet, expectedFiles)
+    assertEquals(batchResult.buckets, expectedBuckets)

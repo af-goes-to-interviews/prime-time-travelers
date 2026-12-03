@@ -1,8 +1,12 @@
 package dev.ptt.pipeline
 
 import com.typesafe.scalalogging.LazyLogging
+import dev.ptt.pipeline.domain.Label
+import dev.ptt.pipeline.domain.Label.*
+import dev.ptt.pipeline.domain.Schemas.*
 import dev.ptt.pipeline.ledger.MetadataLedger
 import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.Row
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.api.java.UDF1
 import org.apache.spark.sql.functions.*
@@ -13,30 +17,6 @@ import scala.util.Using
 
 object PrimeTimeTravelers extends LazyLogging:
 
-  private val schema = StructType(
-    Seq(
-      StructField("VendorID", LongType, nullable = false),
-      StructField("tpep_pickup_datetime", TimestampType, nullable = false),
-      StructField("tpep_dropoff_datetime", TimestampType, nullable = false),
-      StructField("passenger_count", IntegerType, nullable = false),
-      StructField("trip_distance", DoubleType, nullable = false),
-      StructField("pickup_longitude", DoubleType, nullable = false),
-      StructField("pickup_latitude", DoubleType, nullable = false),
-      StructField("RateCodeID", IntegerType, nullable = false),
-      StructField("Store_and_fwd_flag", StringType, nullable = false),
-      StructField("dropoff_longitude", DoubleType, nullable = false),
-      StructField("dropoff_latitude", DoubleType, nullable = false),
-      StructField("payment_type", StringType, nullable = false),
-      StructField("fare_amount", DoubleType, nullable = false),
-      StructField("extra", DoubleType, nullable = false),
-      StructField("mta_tax", DoubleType, nullable = false),
-      StructField("tip_amount", DoubleType, nullable = false),
-      StructField("tolls_amount", DoubleType, nullable = false),
-      StructField("improvement_surcharge", DoubleType, nullable = false),
-      StructField("total_amount", DoubleType, nullable = false),
-    ),
-  )
-
   private val DataDirectory = "/opt/app/input"
   private val MetadataDbPath = "/opt/app/data/sqlite.db"
   private val CheckpointsDirectory = "/opt/app/checkpoints"
@@ -44,7 +24,7 @@ object PrimeTimeTravelers extends LazyLogging:
   def main(args: Array[String]): Unit =
     Using.resource(MetadataLedger(MetadataDbPath)): db =>
       Using.resource(SparkSession.builder().appName("prime-time-travelers").getOrCreate()): spark =>
-        val query = startStream(spark, DataDirectory, CheckpointsDirectory, db)
+        val query = startStream(spark, DataDirectory, CheckpointsDirectory, db, publishToCloud)
         query.awaitTermination()
 
   private[pipeline] def startStream(
@@ -52,22 +32,48 @@ object PrimeTimeTravelers extends LazyLogging:
       inputDir: String,
       checkpointsDir: String,
       db: MetadataLedger,
+      publish: DataFrame => Unit,
   ): StreamingQuery =
     val df = spark.readStream
       .format("csv")
       .option("latestFirst", "true")
       .option("header", "true")
-      .schema(schema)
+      .schema(csvSchema)
       .load(inputDir)
       .withColumn("filename", input_file_name())
 
     df.writeStream
       .foreachBatch: (batchDf: DataFrame, batchId: Long) =>
-        processBatch(batchDf, batchId, db)
+        val (snapshot, batchResult) = process(spark, batchDf, batchId, db)
+        publish(snapshot)
+        conclude(db, batchResult)
       .option("checkpointLocation", checkpointsDir)
       .start()
 
-  private[pipeline] def processBatch(batchDf: DataFrame, batchId: Long, db: MetadataLedger): Unit =
+  private def publishToCloud(df: DataFrame): Unit =
+    if sys.env.get("PTT_FAIL_PUBLISH").contains("true") then throw RuntimeException("Simulated publishing failure")
+
+    df.write
+      .format("bigquery")
+      .option("project", "prime-time-travelers")
+      .option("parentProject", "prime-time-travelers")
+      .option("writeMethod", "direct")
+      .mode("overwrite")
+      .save("prime-time-travelers:prime_time_travelers.buckets")
+
+  private def conclude(db: MetadataLedger, batchResult: BatchResult): Unit =
+    db.conclude(
+      batchResult.batchId,
+      batchResult.processedFiles,
+      batchResult.buckets,
+    )
+
+  private[pipeline] def process(
+      spark: SparkSession,
+      batchDf: DataFrame,
+      batchId: Long,
+      db: MetadataLedger,
+  ): (DataFrame, BatchResult) =
     logger.info(s"Processing batch #$batchId")
 
     val processedFiles = db.listAll()
@@ -77,24 +83,28 @@ object PrimeTimeTravelers extends LazyLogging:
         batchDf
           .filter(!col("filename").isin(processedFiles*))
 
+    val df = enrich(spark, db, transform(notAlreadyProcessed))
+
+    val newestBuckets =
+      df.select("label", "count").collect().map(row => row.getString(0) -> row.getLong(1)).toMap
     val fileNames = notAlreadyProcessed.select("filename").distinct().collect().map(_.getString(0)).toSeq
-    val currentBuckets = db.currentBuckets()
 
-    val newestBuckets = transform(notAlreadyProcessed)
-      .collect()
-      .foldLeft(currentBuckets): (acc, row) =>
-        val key = row.getAs[String]("label")
-        val value = row.getAs[Long]("count")
+    logger.info(s"Batch #$batchId results: ${fileNames.size} processed files, and updated buckets: $newestBuckets")
 
-        acc.updated(key, acc.getOrElse(key, 0L) + value)
+    (df, BatchResult(batchId, fileNames, newestBuckets))
 
-    db.conclude(
-      batchId,
-      fileNames,
-      newestBuckets,
+  private[pipeline] def enrich(spark: SparkSession, db: MetadataLedger, batchDf: DataFrame): DataFrame =
+    val currentBuckets = Label.defaultCountMap ++ db.currentBuckets()
+    val currentBucketsDf = spark.createDataFrame(
+      spark.sparkContext.parallelize(currentBuckets.toSeq.map((k, v) => Row(k, v))),
+      bucketsSchema,
     )
 
-    logger.info(s"Batch #$batchId concluded with ${fileNames.size} processed files, and final results: $newestBuckets")
+    currentBucketsDf
+      .as("a")
+      .join(batchDf.as("b"), "label", "left")
+      .withColumn("total", col("a.count") + coalesce(col("b.count"), lit(0)))
+      .select(col("label"), col("total").as("count"))
 
   private[pipeline] def transform(batchDf: DataFrame): DataFrame =
     batchDf
@@ -104,11 +114,11 @@ object PrimeTimeTravelers extends LazyLogging:
       .withColumn("hour", hour(col("tpep_pickup_datetime")))
       .withColumn(
         "label",
-        when(col("hour").between(4, 10), "MORNING")
-          .when(col("hour").between(11, 13), "LUNCH")
-          .when(col("hour").between(14, 17), "AFTERNOON")
-          .when(col("hour").between(18, 22), "EVENING")
-          .otherwise("NIGHT"),
+        when(col("hour").between(4, 10), Morning.desc)
+          .when(col("hour").between(11, 13), Lunch.desc)
+          .when(col("hour").between(14, 17), Afternoon.desc)
+          .when(col("hour").between(18, 22), Evening.desc)
+          .otherwise(Night.desc),
       )
       .select("label")
       .groupBy("label")
@@ -117,3 +127,5 @@ object PrimeTimeTravelers extends LazyLogging:
   private val fIsPrimeDistanceUdf: UDF1[Double, Boolean] = (miles: Double) =>
     BigInt(miles.toString.replace(".", "")).isProbablePrime(100)
   private val isPrimeDistanceUdf = udf(fIsPrimeDistanceUdf, BooleanType)
+
+  private[pipeline] case class BatchResult(batchId: Long, processedFiles: Seq[String], buckets: Map[String, Long])
