@@ -64,6 +64,15 @@ protects against checkpoint wipe
 -----
 setup:
 
+run setup.sh
+
+cd infrastructure/terraform
+terraform plan
+terraform apply
+
+
+
+----
 docker compose run --rm init-metadata
 
 to install:
@@ -85,6 +94,7 @@ echo "HOST_GID=$(id -g)" >> .env
 ---
 see it run:
 docker compose run --rm spark-job
+sbt -Dreplayer.inputDir=/tmp/dataset -Dreplayer.outputDir=/home/af/Documents/Projects/Portfolio/prime-time-travelers/data "run"
 
 -----
 useful cmds

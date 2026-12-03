@@ -54,3 +54,6 @@ data/
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+
+/infrastructure/docker/lib/*.jar
+raw/
