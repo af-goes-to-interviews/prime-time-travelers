@@ -9,6 +9,7 @@ import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.api.java.UDF1
+import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.functions.*
 import org.apache.spark.sql.streaming.StreamingQuery
 import org.apache.spark.sql.types.*
@@ -103,11 +104,14 @@ object PrimeTimeTravelers extends LazyLogging:
       bucketsSchema,
     )
 
-    currentBucketsDf
+    val df = currentBucketsDf
       .as("a")
       .join(batchDf.as("b"), "label", "left")
       .withColumn("total", col("a.count") + coalesce(col("b.count"), lit(0)))
       .select(col("label"), col("total").as("count"))
+
+    val window = Window.rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)
+    df.withColumn("pct", round(col("count") / sum("count").over(window) * 100.0, 2))
 
   private[pipeline] def transform(batchDf: DataFrame): DataFrame =
     batchDf

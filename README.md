@@ -76,6 +76,8 @@ The serving layer is the BigQuery `prime-time-travelers.buckets` table. It alway
 
 The table is overwritten with updated cumulative totals and retained indefinitely.
 
+![BigQuery serving table](images/buckets.png)
+
 ### Reliability & operations
 #### Failure points
 1) loading into the sink can fail, causing the whole batch fail. Spark retries the batch using its saved checkpoint, and the metadata ledger ensures previously processed files aren't re-processed.

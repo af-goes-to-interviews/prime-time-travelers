@@ -23,8 +23,8 @@ resource "google_bigquery_dataset" "ptt" {
 }
 
 resource "google_bigquery_table" "buckets" {
-  dataset_id = google_bigquery_dataset.ptt.dataset_id
-  table_id   = "buckets"
+  dataset_id          = google_bigquery_dataset.ptt.dataset_id
+  table_id            = "buckets" 
 
   schema = jsonencode([
     {
@@ -35,6 +35,11 @@ resource "google_bigquery_table" "buckets" {
     {
       name = "count"
       type = "INT64"
+      mode = "REQUIRED"
+    },
+    {
+      name = "pct"
+      type = "FLOAT64"
       mode = "REQUIRED"
     }
   ])

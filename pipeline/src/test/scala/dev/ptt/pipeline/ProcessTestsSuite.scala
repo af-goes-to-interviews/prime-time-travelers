@@ -8,6 +8,7 @@ import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.types.*
+import org.apache.spark.sql.functions.*
 
 import java.sql.Timestamp
 
@@ -37,8 +38,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set("file1"), defaultCountMap.updated("LUNCH", 1L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("file already processed -> ledger not updated"):
     withLedger: db =>
@@ -50,8 +52,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set.empty[String], defaultCountMap.updated("LUNCH", 1L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("ledger not empty + new file -> ledger updated"):
     withLedger: db =>
@@ -63,8 +66,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set("file2"), defaultCountMap.updated("LUNCH", 2L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("ledger not empty + mix of valid and invalid records -> ledger updated"):
     withLedger: db =>
@@ -80,8 +84,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set("file2", "file3", "file4"), defaultCountMap.updated("LUNCH", 4L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("ledger not empty + invalid records -> buckets not updated, but file registered"):
     withLedger: db =>
@@ -94,8 +99,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set("file3", "file4"), defaultCountMap.updated("LUNCH", 2L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("ledger not empty + new batch with old and new files -> only new files contribute"):
     withLedger: db =>
@@ -108,8 +114,9 @@ class ProcessTestsSuite extends FunSuite:
         ),
       )
 
-      val (_, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult, Set("file4"), defaultCountMap.updated("LUNCH", 2L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
 
   test("process a file + reprocess it -> no updates"):
     withLedger: db =>
@@ -125,8 +132,28 @@ class ProcessTestsSuite extends FunSuite:
 
       db.conclude(batchResult.batchId, batchResult.processedFiles, batchResult.buckets)
 
-      val (_, batchResult2) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
+      val (df, batchResult2) = PrimeTimeTravelers.process(spark, inputDf, 1, db)
       assertBatchResult(batchResult2, Set.empty[String], defaultCountMap.updated("LUNCH", 2L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 100.0)
+
+  test("process multiple valid records with varied pick-up hours -> percentages calculated OK"):
+    withLedger: db =>
+      val inputDf = toDf(
+        Seq(
+          Row(1, Timestamp.valueOf("1999-01-01 11:11:11"), 1.27, "file1"),
+          Row(1, Timestamp.valueOf("1999-01-01 11:11:11"), 1.27, "file1"),
+          Row(1, Timestamp.valueOf("1999-01-01 15:11:11"), 1.27, "file1"),
+          Row(1, Timestamp.valueOf("1999-01-01 18:11:11"), 1.27, "file1"),
+          Row(1, Timestamp.valueOf("1999-01-01 18:11:11"), 1.27, "file1"),
+          Row(1, Timestamp.valueOf("1999-01-01 18:11:11"), 1.27, "file1"),
+        ),
+      )
+
+      val (df, batchResult) = PrimeTimeTravelers.process(spark, inputDf, 0, db)
+      assertBatchResult(batchResult, Set("file1"), defaultCountMap ++ Map("LUNCH" ->  2L, "AFTERNOON" -> 1L, "EVENING" -> 3L))
+      assertEquals(df.filter(col("label") === "LUNCH").select("pct").first().getDouble(0), 33.33)
+      assertEquals(df.filter(col("label") === "AFTERNOON").select("pct").first().getDouble(0), 16.67)
+      assertEquals(df.filter(col("label") === "EVENING").select("pct").first().getDouble(0), 50.00)
 
   private def toDf(rows: Seq[Row]): DataFrame =
     spark.createDataFrame(spark.sparkContext.parallelize(rows), tinySchema)
