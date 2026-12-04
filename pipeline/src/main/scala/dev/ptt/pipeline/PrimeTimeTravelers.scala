@@ -61,12 +61,15 @@ object PrimeTimeTravelers extends LazyLogging:
       .mode("overwrite")
       .save("prime-time-travelers:prime_time_travelers.buckets")
 
+    logger.info("Published to BigQuery.")
+
   private def conclude(db: MetadataLedger, batchResult: BatchResult): Unit =
     db.conclude(
       batchResult.batchId,
       batchResult.processedFiles,
       batchResult.buckets,
     )
+    logger.info(s"Persisted metadata for batch #${batchResult.batchId}.")
 
   private[pipeline] def process(
       spark: SparkSession,
